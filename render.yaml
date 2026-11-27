@@ -10,3 +10,7 @@ services:
         sync: false
       - key: ADMIN_ID
         sync: false
+      - key: TON_WALLET
+        sync: false
+      - key: TONCENTER_KEY
+        sync: false

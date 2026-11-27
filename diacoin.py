@@ -5,7 +5,7 @@ Dia Coin (DIA) - своя криптовалюта на Python + Telegram-бот
 Запуск бота:  BOT_TOKEN=123:ABC python novacoin.py bot
 Локальный тест: python novacoin.py demo
 """
-import hashlib, hmac, json, os, sys, time, threading, urllib.request, urllib.parse
+import hashlib, hmac, json, math, os, sys, time, threading, urllib.request, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ecdsa import SigningKey, VerifyingKey, SECP256k1, BadSignatureError
 
@@ -20,12 +20,16 @@ CHAIN_FILE, WALLETS_FILE = "chain.json", "wallets.json"
 SETTINGS_FILE = "settings.json"
 ADMIN_IDS = {x for x in os.environ.get("ADMIN_ID", "8869664157").split(",") if x}  # ваш Telegram ID
 LOCK = threading.Lock()
+TON_WALLET = os.environ.get("TON_WALLET", "")      # адрес TON-кошелька для приёма оплаты
+TONC_KEY = os.environ.get("TONCENTER_KEY", "")     # необязательный ключ toncenter
+MIN_BUY, MAX_BUY = 1, 100000
 APP_URL = (os.environ.get("WEBAPP_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
 TOKEN = os.environ.get("BOT_TOKEN", "9100294369:AAEUDnQnxgG07OWuo7ite6D63KiR-VkHPgE")
 
 
 def load_settings():
-    d = {"rate_ton": RATE_TON, "rate_stars": RATE_STARS, "banned": []}
+    d = {"rate_ton": RATE_TON, "rate_stars": RATE_STARS, "banned": [],
+         "treasury": {"ton": 0.0, "stars": 0}, "orders": {}, "done_tx": []}
     if os.path.exists(SETTINGS_FILE):
         d.update(json.load(open(SETTINGS_FILE)))
     return d
@@ -165,7 +169,7 @@ HELP = (f"{NAME} ({TICKER})\n\n"
         "/wallet - создать кошелёк / показать адрес\n"
         "/balance - баланс\n"
         "/send АДРЕС СУММА - перевод\n"
-        "/faucet - бесплатные монеты (раз в сутки)\n"
+        "/buy СУММА - купить DIA за Stars\n"
         "/rate [кол-во] - курс в TON и Stars\n"
         "/chain - статус сети\n"
         "/app - открыть мини-приложение")
@@ -177,7 +181,8 @@ ADMIN_HELP = ("Админ-панель:\n"
               "/setrate TON STARS - задать курс 1 DIA\n"
               "/give ID_или_АДРЕС СУММА - выдать монеты\n"
               "/ban ID, /unban ID - блокировка\n"
-              "/broadcast ТЕКСТ - рассылка всем")
+              "/broadcast ТЕКСТ - рассылка всем\n"
+              "/treasury [ton|stars add|sub|set N] - казна бота")
 
 
 def find_addr(wallets, key):
@@ -218,6 +223,13 @@ def admin(chain, wallets, cmd, args, text):
             SET["banned"].remove(uid)
         save_settings()
         return "Готово"
+    if cmd == "/treasury":
+        if args:
+            err = treasury_op(args[0], args[1], args[2])
+            if err:
+                return err
+        t = SET["treasury"]
+        return f"Казна (учёт): {t['ton']} TON, {t['stars']} Stars"
     if cmd == "/broadcast":
         msg = text.split(maxsplit=1)[1]
         for k in users:
@@ -266,13 +278,6 @@ def handle(chain, wallets, uid, text):
         return "Сначала создайте кошелёк: /wallet"
     if cmd == "/balance":
         return f"Баланс: {chain.balance(w['address'])} {TICKER}"
-    if cmd == "/faucet":
-        if time.time() - w.get("last_faucet", 0) < FAUCET_COOLDOWN:
-            return "Faucet доступен раз в сутки."
-        w["last_faucet"] = time.time()
-        save_wallets(wallets)
-        chain.mine(w["address"])
-        return f"Вы получили {REWARD} {TICKER}!"
     if cmd == "/send":
         if len(args) != 2:
             return "Формат: /send АДРЕС СУММА"
@@ -288,6 +293,151 @@ def handle(chain, wallets, uid, text):
         chain.mine(miner["address"])
         return f"Отправлено {args[1]} {TICKER}"
     return HELP
+
+
+# ---------- ПОКУПКА DIA, КАЗНА ----------
+def check_amt(v):
+    dia = round(float(v), 4)
+    if not MIN_BUY <= dia <= MAX_BUY:
+        raise ValueError
+    return dia
+
+
+def stars_cost(dia):
+    return max(1, math.ceil(round(dia * SET["rate_stars"], 6)))
+
+
+def ton_cost(dia):
+    return math.ceil(round(dia * SET["rate_ton"] * 10000, 6)) / 10000
+
+
+def treasury_op(asset, op, v):
+    asset = asset.lower()
+    if asset not in ("ton", "stars") or op not in ("add", "sub", "set"):
+        return "Формат: /treasury ton|stars add|sub|set N"
+    try:
+        v = float(v)
+    except ValueError:
+        return "Значение должно быть числом"
+    cur = SET["treasury"][asset]
+    new = v if op == "set" else cur + v if op == "add" else cur - v
+    if new < 0:
+        return "Баланс не может быть отрицательным"
+    SET["treasury"][asset] = int(new) if asset == "stars" else round(new, 4)
+    save_settings()
+    return None
+
+
+def credit(chain, wallets, uid, dia, asset, paid):
+    w = wallets.get(uid)
+    if not w:
+        return False
+    chain.mine(w["address"], reward=dia)
+    SET["treasury"][asset] = round(SET["treasury"][asset] + paid, 4)
+    save_settings()
+    return True
+
+
+def ext_balances():
+    res = {"stars": None, "ton": None, "wallet": TON_WALLET}
+    try:
+        res["stars"] = api(TOKEN, "getMyStarBalance")["result"]["amount"]
+    except Exception:
+        pass
+    if TON_WALLET:
+        try:
+            u = "https://toncenter.com/api/v2/getAddressBalance?address=" + TON_WALLET
+            if TONC_KEY:
+                u += "&api_key=" + TONC_KEY
+            with urllib.request.urlopen(u, timeout=15) as r:
+                res["ton"] = int(json.loads(r.read())["result"]) / 1e9
+        except Exception:
+            pass
+    return res
+
+
+def ton_scan(chain, wallets, txs):
+    done = []
+    for t in txs:
+        m = t.get("in_msg") or {}
+        text = (m.get("message") or "").strip()
+        h = t["transaction_id"]["hash"]
+        if not text.startswith("dia-") or h in SET["done_tx"]:
+            continue
+        o = SET["orders"].get(text[4:])
+        if not o or o["done"] or time.time() - o["ts"] > 86400:
+            continue
+        val = int(m.get("value") or 0)
+        if val < int(o["ton"] * 1e9):
+            continue
+        with LOCK:
+            if o["done"]:
+                continue
+            o["done"] = True
+            SET["done_tx"] = (SET["done_tx"] + [h])[-500:]
+            credit(chain, wallets, o["uid"], o["dia"], "ton", val / 1e9)
+        done.append((o["uid"], o["dia"]))
+    return done
+
+
+def ton_watch(chain, wallets):
+    while True:
+        time.sleep(20)
+        try:
+            u = f"https://toncenter.com/api/v2/getTransactions?address={TON_WALLET}&limit=40"
+            if TONC_KEY:
+                u += "&api_key=" + TONC_KEY
+            with urllib.request.urlopen(u, timeout=20) as r:
+                txs = json.loads(r.read())["result"]
+            for uid, dia in ton_scan(chain, wallets, txs):
+                api(TOKEN, "sendMessage", chat_id=uid, text=f"Оплата TON получена, зачислено {dia} {TICKER}")
+        except Exception as e:
+            print("ton:", e)
+
+
+def on_payment(token, chain, wallets, u):
+    q = u.get("pre_checkout_query")
+    if q:
+        ok = False
+        try:
+            _, uid, dia, stars = q["invoice_payload"].split(":")
+            ok = (q["currency"] == "XTR" and uid == str(q["from"]["id"]) and int(stars) == q["total_amount"]
+                  and uid in wallets and uid not in SET["banned"])
+        except ValueError:
+            pass
+        p = {"pre_checkout_query_id": q["id"], "ok": str(ok).lower()}
+        if not ok:
+            p["error_message"] = "Не удалось провести платёж"
+        api(token, "answerPreCheckoutQuery", **p)
+        return True
+    sp = (u.get("message") or {}).get("successful_payment")
+    if sp:
+        _, uid, dia, stars = sp["invoice_payload"].split(":")
+        cid = sp["telegram_payment_charge_id"]
+        with LOCK:
+            if cid in SET["done_tx"]:
+                return True
+            SET["done_tx"] = (SET["done_tx"] + [cid])[-500:]
+            credit(chain, wallets, uid, float(dia), "stars", int(stars))
+        api(token, "sendMessage", chat_id=uid, text=f"Оплата получена, зачислено {dia} {TICKER}")
+        return True
+    return False
+
+
+def buy_cmd(token, m, wallets):
+    uid = str(m["from"]["id"])
+    if uid in SET["banned"]:
+        return "Доступ заблокирован."
+    if uid not in wallets:
+        return "Сначала создайте кошелёк: /wallet"
+    try:
+        dia = check_amt(m["text"].split()[1])
+    except (IndexError, ValueError):
+        return f"Формат: /buy СУММА (от {MIN_BUY} до {MAX_BUY} {TICKER})"
+    stars = stars_cost(dia)
+    api(token, "sendInvoice", chat_id=m["chat"]["id"], title=f"{dia} {TICKER}", description=f"Покупка {NAME}",
+        payload=f"buy:{uid}:{dia}:{stars}", currency="XTR", prices=json.dumps([{"label": TICKER, "amount": stars}]))
+    return None
 
 
 # ---------- ВЕБАПП ----------
@@ -339,6 +489,7 @@ nav button.on{color:#fff;background:rgba(53,182,255,.15)}
 nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #toast{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top,0px));transform:translate(-50%,-80px);background:#1b2a5c;border:1px solid var(--line);padding:10px 18px;border-radius:30px;font-size:14px;transition:.3s;z-index:9}
 #toast.on{transform:translate(-50%,0)}
+.addr{word-break:break-all;font-size:13px;color:var(--hint);margin:2px 0 10px}
 .skel{opacity:.5}
 </style></head><body>
 <div id="toast"></div>
@@ -354,7 +505,7 @@ nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stro
   <div class="acts">
     <button class="act" data-go="send"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Отправить</button>
     <button class="act" id="copy"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h8"/></svg>Адрес</button>
-    <button class="act" id="faucet"><svg viewBox="0 0 24 24"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7a3 3 0 110-4c2 0 3 2 0 4zM12 7a3 3 0 104-4c-2 0-4 2-4 4z"/></svg>Бонус</button>
+    <button class="act" data-go="buy"><svg viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h11L21 7H6"/></svg>Купить</button>
   </div>
   <h2>Последние операции</h2><div class="box" id="recent"></div>
 </div>
@@ -369,9 +520,25 @@ nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stro
   </div>
 </div>
 
-<div class="view" id="v-rate" hidden>
+<div class="view" id="v-buy" hidden>
   <h2>Курс</h2>
   <div class="box"><div class="big">1 DIA</div><div class="hint" id="rate" style="margin-top:4px"></div></div>
+  <h2>Купить DIA</h2>
+  <div class="box">
+    <input id="bn" type="number" inputmode="decimal" placeholder="Сколько DIA купить">
+    <div class="hint" id="bcost" style="margin:0 2px 14px">Введите количество</div>
+    <button class="btn" id="bstars">Оплатить Stars</button>
+    <div style="height:10px"></div>
+    <button class="btn sec" id="bton">Оплатить TON</button>
+  </div>
+  <div class="box" id="ord" hidden style="margin-top:12px">
+    <div class="hint">Отправьте ровно</div><div class="big" id="oamt"></div>
+    <div class="hint" style="margin-top:10px">Адрес</div><div class="addr" id="oaddr"></div>
+    <div class="hint">Комментарий (обязательно)</div><div class="big" id="omemo" style="font-size:22px"></div>
+    <button class="btn" id="oopen" style="margin-top:12px">Открыть кошелёк</button>
+    <div class="line" style="margin-top:8px"><button class="btn sec" id="oca" style="flex:1;margin:0;padding:12px 6px">Копировать адрес</button><button class="btn sec" id="ocm" style="flex:1;margin:0;padding:12px 6px">Копировать комментарий</button></div>
+    <div class="hint" style="margin-top:10px">Ожидаем оплату. Монеты придут автоматически.</div>
+  </div>
   <h2>Конвертер</h2>
   <div class="box">
     <div class="line"><input id="cv" type="number" inputmode="decimal" placeholder="Сумма"><select id="cu"><option>DIA</option><option>TON</option><option>Stars</option></select></div>
@@ -386,12 +553,25 @@ nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stro
   <div class="grid"><div class="stat"><small>Пользователи</small><b id="s1">0</b></div><div class="stat"><small>Блоки</small><b id="s2">0</b></div><div class="stat" style="grid-column:span 2"><small>Выпущено DIA</small><b id="s3">0</b></div></div>
   <h2>Курс DIA</h2>
   <div class="box"><input id="rt" type="number" step="any" inputmode="decimal" placeholder="TON за 1 DIA"><input id="rs" type="number" step="any" inputmode="decimal" placeholder="Stars за 1 DIA"><button class="btn" id="setr">Сохранить</button></div>
+  <h2>Казна бота</h2>
+  <div class="grid">
+    <div class="stat"><small>Stars (учёт)</small><b id="t1">0</b></div>
+    <div class="stat"><small>Stars (Telegram)</small><b id="t2">—</b></div>
+    <div class="stat"><small>TON (учёт)</small><b id="t3">0</b></div>
+    <div class="stat"><small>TON (кошелёк)</small><b id="t4">—</b></div>
+  </div>
+  <div class="box" style="margin-top:10px">
+    <div class="line"><select id="ta"><option value="stars">Stars</option><option value="ton">TON</option></select><select id="to2"><option value="add">Добавить</option><option value="sub">Списать</option><option value="set">Установить</option></select></div>
+    <input id="tv" type="number" step="any" inputmode="decimal" placeholder="Значение">
+    <button class="btn" id="tset">Применить</button>
+    <div class="hint" style="margin-top:10px">Учёт растёт сам при каждой покупке. Здесь его можно поправить вручную, например после вывода средств.</div>
+  </div>
 </div>
 
 <nav>
   <button data-v="home" class="on"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>Карта</button>
   <button data-v="send"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Перевод</button>
-  <button data-v="rate"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>Курс</button>
+  <button data-v="buy"><svg viewBox="0 0 24 24"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.5 12h11L21 7H6"/></svg>Купить</button>
   <button data-v="hist"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>История</button>
   <button data-v="adm" id="nadm" hidden><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Админ</button>
 </nav>
@@ -461,10 +641,11 @@ async function load(first){
   $('avail').textContent='Доступно: '+fmt(me.balance)+' DIA';
   $('rate').textContent='= '+fmt(me.rate_ton)+' TON = '+fmt(me.rate_stars)+' Stars';
   fill($('recent'),me.history.slice(0,4));fill($('hist'),me.history);
-  conv();
+  conv();cost();
   if(me.admin){
     $('nadm').hidden=false;
     try{const s=await call('/api/stats');$('s1').textContent=s.users;$('s2').textContent=s.blocks;$('s3').textContent=fmt(s.supply)}catch(e){}
+    treas();
   }
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.v));
@@ -477,7 +658,43 @@ $('paste').onclick=()=>{
   if(tg.readTextFromClipboard)tg.readTextFromClipboard(set);
   else navigator.clipboard.readText().then(set,()=>toast('Вставьте вручную'));
 };
-$('faucet').onclick=async()=>{try{await call('/api/faucet');toast('Бонус получен');load()}catch(e){toast(e.message)}};
+const copy=t=>navigator.clipboard.writeText(t).then(()=>toast('Скопировано'),()=>toast(t));
+function cost(){
+  const n=+$('bn').value||0;
+  $('bcost').textContent=n?'Цена: '+fmt(Math.max(1,Math.ceil(+(n*me.rate_stars).toFixed(6))))+' Stars  /  '+fmt(Math.ceil(+(n*me.rate_ton*1e4).toFixed(6))/1e4)+' TON':'Введите количество';
+}
+$('bn').oninput=cost;
+$('bstars').onclick=async()=>{
+  try{
+    const r=await call('/api/buy_stars',{dia:$('bn').value});
+    tg.openInvoice(r.link,st=>{if(st==='paid'){toast('Оплачено, зачисляем монеты');setTimeout(load,2500);setTimeout(load,7000)}});
+  }catch(e){toast(e.message)}
+};
+let ord,pt;
+$('bton').onclick=async()=>{
+  try{
+    ord=await call('/api/buy_ton',{dia:$('bn').value});
+    $('ord').hidden=false;
+    $('oamt').textContent=fmt(ord.ton)+' TON';$('oaddr').textContent=ord.address;$('omemo').textContent=ord.memo;
+    const b0=me.balance;let n=0;clearInterval(pt);
+    pt=setInterval(async()=>{
+      await load();n++;
+      if(me.balance>b0){clearInterval(pt);$('ord').hidden=true;toast('Монеты зачислены')}
+      else if(n>360)clearInterval(pt);
+    },10000);
+  }catch(e){toast(e.message)}
+};
+$('oopen').onclick=()=>tg.openLink(ord.link);
+$('oca').onclick=()=>copy(ord.address);
+$('ocm').onclick=()=>copy(ord.memo);
+async function treas(){
+  try{const t=await call('/api/treasury');$('t1').textContent=fmt(t.stars);$('t3').textContent=fmt(t.ton)}catch(e){}
+  try{const x=await call('/api/ext');$('t2').textContent=x.stars==null?'—':fmt(x.stars);$('t4').textContent=x.ton==null?'—':fmt(x.ton)}catch(e){}
+}
+$('tset').onclick=async()=>{
+  try{await call('/api/treasury_set',{asset:$('ta').value,op:$('to2').value,value:$('tv').value});$('tv').value='';toast('Готово');treas()}
+  catch(e){toast(e.message)}
+};
 $('send').onclick=()=>{
   const to=$('to').value.trim(),amt=$('amt').value;
   if(!to||!(+amt>0))return toast('Укажите адрес и сумму');
@@ -535,14 +752,7 @@ def web_api(chain, wallets, path, uid, body):
                 if len(hist) >= 30:
                     break
             return 200, {"address": a, "balance": chain.balance(a), "admin": is_admin,
-                         "rate_ton": SET["rate_ton"], "rate_stars": SET["rate_stars"], "history": hist[:30]}
-        if path == "/api/faucet":
-            if time.time() - w.get("last_faucet", 0) < FAUCET_COOLDOWN:
-                return 400, {"error": "Faucet доступен раз в сутки"}
-            w["last_faucet"] = time.time()
-            save_wallets(wallets)
-            chain.mine(a)
-            return 200, {"ok": True}
+                         "ton_enabled": bool(TON_WALLET), "rate_ton": SET["rate_ton"], "rate_stars": SET["rate_stars"], "history": hist[:30]}
         if path == "/api/send":
             to = str(body.get("to", ""))
             ok_addr = len(to) == len(TICKER) + 32 and to.startswith(TICKER) and all(c in "0123456789abcdef" for c in to[len(TICKER):])
@@ -555,8 +765,37 @@ def web_api(chain, wallets, path, uid, body):
             save_wallets(wallets)
             chain.mine(miner["address"])
             return 200, {"ok": True}
-        if path in ("/api/stats", "/api/setrate") and not is_admin:
+        if path in ("/api/buy_stars", "/api/buy_ton"):
+            try:
+                dia = check_amt(body.get("dia"))
+            except (ValueError, TypeError):
+                return 400, {"error": f"Сумма от {MIN_BUY} до {MAX_BUY} {TICKER}"}
+            if path == "/api/buy_stars":
+                stars = stars_cost(dia)
+                try:
+                    link = api(TOKEN, "createInvoiceLink", title=f"{dia} {TICKER}", description=f"Покупка {NAME}",
+                               payload=f"buy:{uid}:{dia}:{stars}", currency="XTR",
+                               prices=json.dumps([{"label": TICKER, "amount": stars}]))["result"]
+                except Exception:
+                    return 502, {"error": "Telegram недоступен, попробуйте позже"}
+                return 200, {"link": link}
+            if not TON_WALLET:
+                return 400, {"error": "Оплата TON пока не настроена"}
+            ton = ton_cost(dia)
+            code = os.urandom(3).hex()
+            SET["orders"] = {k: v for k, v in SET["orders"].items() if time.time() - v["ts"] < 172800}
+            SET["orders"][code] = {"uid": uid, "dia": dia, "ton": ton, "ts": time.time(), "done": False}
+            save_settings()
+            memo = "dia-" + code
+            return 200, {"address": TON_WALLET, "ton": ton, "memo": memo,
+                         "link": f"https://app.tonkeeper.com/transfer/{TON_WALLET}?amount={int(ton * 1e9)}&text={memo}"}
+        if path in ("/api/stats", "/api/setrate", "/api/treasury", "/api/treasury_set") and not is_admin:
             return 403, {"error": "Нет доступа"}
+        if path == "/api/treasury":
+            return 200, SET["treasury"]
+        if path == "/api/treasury_set":
+            err = treasury_op(str(body.get("asset", "")), str(body.get("op", "")), body.get("value"))
+            return (400, {"error": err}) if err else (200, SET["treasury"])
         if path == "/api/stats":
             supply = sum(t["amount"] for b in chain.blocks for t in b["txs"] if t["from"] == "COINBASE")
             return 200, {"users": len([k for k in wallets if k != "miner"]), "blocks": len(chain.blocks), "supply": supply}
@@ -601,6 +840,10 @@ def start_server(chain, wallets):
             uid = check_init(self.headers.get("X-Init-Data", ""))
             if not uid:
                 return self._send(401, json.dumps({"error": "Нет авторизации"}), "application/json")
+            if self.path == "/api/ext":
+                if uid not in ADMIN_IDS:
+                    return self._send(403, json.dumps({"error": "Нет доступа"}), "application/json")
+                return self._send(200, json.dumps(ext_balances()), "application/json")
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
             except ValueError:
@@ -622,6 +865,8 @@ def run_bot():
     token = TOKEN
     chain, wallets, offset = Chain(), load_wallets(), 0
     start_server(chain, wallets)
+    if TON_WALLET:
+        threading.Thread(target=ton_watch, args=(chain, wallets), daemon=True).start()
     if APP_URL:
         try:
             api(token, "setChatMenuButton", menu_button=json.dumps(
@@ -634,8 +879,15 @@ def run_bot():
             res = api(token, "getUpdates", offset=offset, timeout=30)
             for u in res.get("result", []):
                 offset = u["update_id"] + 1
+                if on_payment(token, chain, wallets, u):
+                    continue
                 m = u.get("message") or {}
                 if m.get("text", "").startswith("/"):
+                    if m["text"].startswith("/buy"):
+                        r = buy_cmd(token, m, wallets)
+                        if r:
+                            api(token, "sendMessage", chat_id=m["chat"]["id"], text=r)
+                        continue
                     if m["text"].startswith("/app") and APP_URL:
                         kb = json.dumps({"inline_keyboard": [[{"text": "Открыть кошелёк", "web_app": {"url": APP_URL + "/app"}}]]})
                         api(token, "sendMessage", chat_id=m["chat"]["id"], text=NAME, reply_markup=kb)
