@@ -296,38 +296,112 @@ APP_HTML = r"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <title>Dia Coin</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-:root{--bg:var(--tg-theme-bg-color,#0b1230);--tx:var(--tg-theme-text-color,#fff);--hint:var(--tg-theme-hint-color,#8a94b8);--card:var(--tg-theme-secondary-bg-color,#141d45);--btn:var(--tg-theme-button-color,#2f9bff);--btx:var(--tg-theme-button-text-color,#fff)}
-*{box-sizing:border-box}
-body{margin:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,sans-serif}
-.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
-h1{font-size:20px;margin:0 0 14px;display:flex;align-items:center;gap:8px}
-h2{font-size:14px;margin:0 0 10px;color:var(--hint);font-weight:600}
-.bal{font-size:34px;font-weight:700}
+:root{--bg:#070d24;--card:#101a3d;--line:rgba(255,255,255,.08);--tx:#fff;--hint:#8e9ac4;--acc:#35b6ff;--gold:#f0c565;--g:#3ecf8e;--r:#ff6b7a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:radial-gradient(120% 60% at 50% -10%,#16275c 0,var(--bg) 60%) no-repeat,var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,sans-serif;min-height:100vh;padding:calc(14px + env(safe-area-inset-top,0px)) 16px calc(96px + env(safe-area-inset-bottom,0px))}
+.view{animation:in .25s ease}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--hint);margin:22px 4px 10px;font-weight:600}
+.vcard{position:relative;overflow:hidden;border-radius:22px;padding:20px;height:210px;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,#1d4fd8 0,#2a8cff 38%,#5b3df5 100%);box-shadow:0 18px 40px rgba(40,110,255,.35),inset 0 0 0 1px rgba(255,255,255,.18)}
+.vcard:before{content:"";position:absolute;right:-60px;top:-60px;width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.28),transparent 65%)}
+.vcard:after{content:"";position:absolute;left:-40%;top:0;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.18),transparent);transform:skewX(-20deg);animation:sh 5s infinite}
+@keyframes sh{0%,60%{left:-50%}100%{left:130%}}
+.row2{display:flex;justify-content:space-between;align-items:center;position:relative;z-index:1}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px}
+.chip{width:38px;height:28px;border-radius:6px;background:linear-gradient(135deg,#f7dc8a,#c99a35);position:relative;z-index:1}
+.num{font:600 19px/1 ui-monospace,Menlo,monospace;letter-spacing:.12em;position:relative;z-index:1}
+small{display:block;font-size:10px;letter-spacing:.08em;text-transform:uppercase;opacity:.7;margin-bottom:2px}
+.cb{font-size:20px;font-weight:700}
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0 0}
+.act{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 6px;color:var(--tx);font-size:13px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.act:active,.btn:active{transform:scale(.97)}
+.act svg{width:22px;height:22px;stroke:var(--acc);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px}
 .hint{color:var(--hint);font-size:14px}
-.addr{word-break:break-all;font-size:13px;color:var(--hint);margin:8px 0 12px}
-input{width:100%;padding:12px;border-radius:10px;border:1px solid rgba(128,128,128,.3);background:var(--bg);color:var(--tx);font-size:16px;margin-bottom:8px}
-button{width:100%;padding:13px;border:0;border-radius:10px;background:var(--btn);color:var(--btx);font-size:16px;font-weight:600}
-button.sec{background:transparent;color:var(--btn);border:1px solid var(--btn)}
-.row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid rgba(128,128,128,.15)}
-.row:last-child{border:0}
-.in{color:#3ecf6e}.out{color:#ff6b6b}
+input,select{width:100%;padding:14px;border-radius:12px;border:1px solid var(--line);background:#0b1330;color:var(--tx);font-size:16px;margin-bottom:10px;outline:0}
+input:focus,select:focus{border-color:var(--acc)}
+.btn{width:100%;padding:15px;border:0;border-radius:14px;background:linear-gradient(135deg,#2a8cff,#5b3df5);color:#fff;font-size:16px;font-weight:600}
+.btn:disabled{opacity:.5}
+.btn.sec{background:transparent;border:1px solid var(--line);color:var(--acc)}
+.line{display:flex;gap:8px}.line>*{flex:1}.line .btn{flex:0 0 auto;width:auto;padding:0 16px;margin-bottom:10px}
+.tx{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid var(--line)}
+.tx:last-child{border:0}
+.ic{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-weight:700;flex:none}
+.in .ic{background:rgba(62,207,142,.15);color:var(--g)}.out .ic{background:rgba(255,107,122,.15);color:var(--r)}
+.tx .m{flex:1;min-width:0}.tx .m b{display:block;font-weight:600;font-size:15px}
+.tx .a{font-weight:700}.in .a{color:var(--g)}.out .a{color:var(--r)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px}.stat b{font-size:22px;display:block}
+.big{font-size:30px;font-weight:700}
+nav{position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom,0px));display:flex;background:rgba(16,26,61,.92);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:20px;padding:6px}
+nav button{flex:1;background:none;border:0;color:var(--hint);font-size:11px;padding:8px 0;border-radius:14px;display:flex;flex-direction:column;align-items:center;gap:3px}
+nav button.on{color:#fff;background:rgba(53,182,255,.15)}
+nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#toast{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top,0px));transform:translate(-50%,-80px);background:#1b2a5c;border:1px solid var(--line);padding:10px 18px;border-radius:30px;font-size:14px;transition:.3s;z-index:9}
+#toast.on{transform:translate(-50%,0)}
+.skel{opacity:.5}
 </style></head><body>
-<h1><svg width="28" height="28" viewBox="0 0 28 28"><polygon points="3,10 8,4 20,4 25,10 14,25" fill="#4fc4ff"/><polygon points="3,10 25,10 14,25" fill="#2f7bff"/></svg>Dia Coin</h1>
-<div id="err" class="card" hidden>Откройте приложение через бота в Telegram.</div>
-<div id="main" hidden>
-<div class="card"><h2>Баланс</h2><div class="bal" id="bal">0</div><div class="hint" id="worth"></div>
-<div class="addr" id="addr"></div><button class="sec" id="copy">Скопировать адрес</button></div>
-<div class="card"><h2>Бесплатные монеты</h2><button id="faucet">Получить (раз в сутки)</button></div>
-<div class="card"><h2>Курс и конвертер</h2><div class="hint" id="rate"></div>
-<input id="cv" type="number" inputmode="decimal" placeholder="Сколько DIA?"><div id="cvout" class="hint"></div></div>
-<div class="card"><h2>Перевод</h2><input id="to" placeholder="Адрес получателя"><input id="amt" type="number" inputmode="decimal" placeholder="Сумма"><button id="send">Отправить</button></div>
-<div class="card"><h2>История</h2><div id="hist"></div></div>
-<div class="card" id="adm" hidden><h2>Админ</h2><div id="st" class="hint"></div><br>
-<input id="rt" type="number" step="any" placeholder="Курс: TON за 1 DIA"><input id="rs" type="number" step="any" placeholder="Курс: Stars за 1 DIA"><button id="setr">Сохранить курс</button></div>
+<div id="toast"></div>
+<div id="err" hidden style="text-align:center;margin-top:30vh"><h2 style="font-size:18px;text-transform:none;color:#fff">Откройте через Telegram</h2><div class="hint">Это приложение работает внутри бота.</div></div>
+
+<div id="app" hidden>
+<div class="view" id="v-home">
+  <div class="vcard skel" id="vcard">
+    <div class="row2"><div class="brand"><svg width="26" height="26" viewBox="0 0 28 28"><polygon points="3,10 8,4 20,4 25,10 14,25" fill="#bfeaff"/><polygon points="3,10 25,10 14,25" fill="#fff" fill-opacity=".75"/></svg>Dia Coin</div><div class="chip"></div></div>
+    <div class="num" id="num">•••• •••• •••• ••••</div>
+    <div class="row2"><div><small>Баланс</small><div class="cb" id="cbal">0 DIA</div></div><div style="text-align:right"><small>Владелец</small><div id="holder" style="font-weight:600;font-size:14px"></div></div></div>
+  </div>
+  <div class="acts">
+    <button class="act" data-go="send"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Отправить</button>
+    <button class="act" id="copy"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h8"/></svg>Адрес</button>
+    <button class="act" id="faucet"><svg viewBox="0 0 24 24"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7a3 3 0 110-4c2 0 3 2 0 4zM12 7a3 3 0 104-4c-2 0-4 2-4 4z"/></svg>Бонус</button>
+  </div>
+  <h2>Последние операции</h2><div class="box" id="recent"></div>
 </div>
+
+<div class="view" id="v-send" hidden>
+  <h2>Перевод DIA</h2>
+  <div class="box">
+    <div class="line"><input id="to" placeholder="Адрес получателя" autocomplete="off"><button class="btn sec" id="paste">Вставить</button></div>
+    <div class="line"><input id="amt" type="number" inputmode="decimal" placeholder="Сумма"><button class="btn sec" id="max">Макс</button></div>
+    <div class="hint" id="avail" style="margin:0 2px 14px"></div>
+    <button class="btn" id="send">Отправить</button>
+  </div>
+</div>
+
+<div class="view" id="v-rate" hidden>
+  <h2>Курс</h2>
+  <div class="box"><div class="big">1 DIA</div><div class="hint" id="rate" style="margin-top:4px"></div></div>
+  <h2>Конвертер</h2>
+  <div class="box">
+    <div class="line"><input id="cv" type="number" inputmode="decimal" placeholder="Сумма"><select id="cu"><option>DIA</option><option>TON</option><option>Stars</option></select></div>
+    <div id="cvout"></div>
+  </div>
+</div>
+
+<div class="view" id="v-hist" hidden><h2>История</h2><div class="box" id="hist"></div></div>
+
+<div class="view" id="v-adm" hidden>
+  <h2>Статистика сети</h2>
+  <div class="grid"><div class="stat"><small>Пользователи</small><b id="s1">0</b></div><div class="stat"><small>Блоки</small><b id="s2">0</b></div><div class="stat" style="grid-column:span 2"><small>Выпущено DIA</small><b id="s3">0</b></div></div>
+  <h2>Курс DIA</h2>
+  <div class="box"><input id="rt" type="number" step="any" inputmode="decimal" placeholder="TON за 1 DIA"><input id="rs" type="number" step="any" inputmode="decimal" placeholder="Stars за 1 DIA"><button class="btn" id="setr">Сохранить</button></div>
+</div>
+
+<nav>
+  <button data-v="home" class="on"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>Карта</button>
+  <button data-v="send"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Перевод</button>
+  <button data-v="rate"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>Курс</button>
+  <button data-v="hist"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>История</button>
+  <button data-v="adm" id="nadm" hidden><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>Админ</button>
+</nav>
+</div>
+
 <script>
 const tg=window.Telegram.WebApp;tg.ready();tg.expand();
+try{tg.setHeaderColor('#070d24');tg.setBackgroundColor('#070d24')}catch(e){}
 const $=id=>document.getElementById(id);
+const hap=()=>{try{tg.HapticFeedback.impactOccurred('light')}catch(e){}};
 const fmt=n=>(+n).toLocaleString('ru',{maximumFractionDigits:4});
 let me;
 async function call(path,body){
@@ -336,47 +410,90 @@ async function call(path,body){
   if(!r.ok)throw new Error(j.error||'Ошибка');
   return j;
 }
-function say(t){tg.showAlert?tg.showAlert(t):alert(t)}
-function conv(){
-  const n=+$('cv').value||0;
-  $('cvout').textContent=n?fmt(n*me.rate_ton)+' TON  /  '+fmt(n*me.rate_stars)+' Stars':'';
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');setTimeout(()=>e.classList.remove('on'),2200)}
+function ask(t,cb){tg.showConfirm?tg.showConfirm(t,cb):cb(confirm(t))}
+function go(v){
+  hap();
+  document.querySelectorAll('.view').forEach(x=>x.hidden=x.id!=='v-'+v);
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  scrollTo(0,0);
 }
-async function load(){
-  try{me=await call('/api/me')}catch(e){$('err').hidden=false;return}
-  $('main').hidden=false;
-  $('bal').textContent=fmt(me.balance)+' DIA';
-  $('worth').textContent='≈ '+fmt(me.balance*me.rate_ton)+' TON  /  '+fmt(me.balance*me.rate_stars)+' Stars';
-  $('addr').textContent=me.address;
-  $('rate').textContent='1 DIA = '+fmt(me.rate_ton)+' TON = '+fmt(me.rate_stars)+' Stars';
-  conv();
-  const h=$('hist');h.textContent='';
-  if(!me.history.length)h.textContent='Пока пусто';
-  me.history.forEach(t=>{
-    const r=document.createElement('div');r.className='row';
-    const a=document.createElement('span');a.className='hint';
-    a.textContent=(t.peer==='COINBASE'?'награда':t.peer.slice(0,10)+'…');
-    const b=document.createElement('b');b.className=t.in?'in':'out';
-    b.textContent=(t.in?'+':'−')+fmt(t.amount);
-    r.append(a,b);h.append(r);
+function count(el,to){
+  const t0=performance.now(),d=700;
+  (function f(t){const k=Math.min(1,(t-t0)/d);el.textContent=fmt(to*(1-Math.pow(1-k,3)))+' DIA';if(k<1)requestAnimationFrame(f)})(t0);
+}
+function txRow(t){
+  const r=document.createElement('div');r.className='tx '+(t.in?'in':'out');
+  const ic=document.createElement('div');ic.className='ic';ic.textContent=t.in?'↓':'↑';
+  const m=document.createElement('div');m.className='m';
+  const b=document.createElement('b');
+  b.textContent=t.peer==='COINBASE'?'Награда':t.in?'Получено':'Отправлено';
+  const s=document.createElement('span');s.className='hint';
+  s.textContent=(t.peer==='COINBASE'?'Сеть Dia':t.peer.slice(0,12)+'…')+' · '+new Date(t.time*1000).toLocaleDateString('ru',{day:'numeric',month:'short'});
+  m.append(b,s);
+  const a=document.createElement('div');a.className='a';a.textContent=(t.in?'+':'−')+fmt(t.amount);
+  r.append(ic,m,a);return r;
+}
+function fill(box,list){
+  box.textContent='';
+  if(!list.length){box.innerHTML='<div class="hint" style="padding:8px 2px">Пока пусто</div>';return}
+  list.forEach(t=>box.append(txRow(t)));
+}
+function conv(){
+  const n=+$('cv').value||0,u=$('cu').value;
+  const dia=u==='DIA'?n:u==='TON'?n/me.rate_ton:n/me.rate_stars;
+  const out=$('cvout');out.textContent='';
+  [['DIA',dia],['TON',dia*me.rate_ton],['Stars',dia*me.rate_stars]].forEach(([k,v])=>{
+    const r=document.createElement('div');r.className='tx';r.style.justifyContent='space-between';
+    const a=document.createElement('span');a.className='hint';a.textContent=k;
+    const b=document.createElement('b');b.textContent=fmt(v);
+    r.append(a,b);out.append(r);
   });
+}
+async function load(first){
+  try{me=await call('/api/me')}catch(e){if(first){$('err').hidden=false}else toast(e.message);return}
+  $('app').hidden=false;
+  const u=(tg.initDataUnsafe&&tg.initDataUnsafe.user)||{};
+  $('holder').textContent=(u.first_name||'DIA').toUpperCase().slice(0,16);
+  $('num').textContent=me.address.slice(3).toUpperCase().match(/.{4}/g).slice(0,4).join(' ');
+  $('vcard').classList.remove('skel');
+  count($('cbal'),me.balance);
+  $('avail').textContent='Доступно: '+fmt(me.balance)+' DIA';
+  $('rate').textContent='= '+fmt(me.rate_ton)+' TON = '+fmt(me.rate_stars)+' Stars';
+  fill($('recent'),me.history.slice(0,4));fill($('hist'),me.history);
+  conv();
   if(me.admin){
-    $('adm').hidden=false;
-    const s=await call('/api/stats');
-    $('st').textContent='Пользователей: '+s.users+', блоков: '+s.blocks+', выпущено: '+fmt(s.supply)+' DIA';
+    $('nadm').hidden=false;
+    try{const s=await call('/api/stats');$('s1').textContent=s.users;$('s2').textContent=s.blocks;$('s3').textContent=fmt(s.supply)}catch(e){}
   }
 }
-$('copy').onclick=()=>{navigator.clipboard.writeText(me.address);say('Адрес скопирован')};
-$('cv').oninput=conv;
-$('faucet').onclick=async()=>{try{await call('/api/faucet');say('Монеты получены');load()}catch(e){say(e.message)}};
-$('send').onclick=async()=>{
-  try{await call('/api/send',{to:$('to').value.trim(),amount:$('amt').value});$('amt').value='';say('Отправлено');load()}
-  catch(e){say(e.message)}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.v));
+document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));
+$('vcard').onclick=$('copy').onclick=()=>{navigator.clipboard.writeText(me.address).then(()=>toast('Адрес скопирован'),()=>toast(me.address));hap()};
+$('cv').oninput=conv;$('cu').onchange=conv;
+$('max').onclick=()=>{$('amt').value=me.balance};
+$('paste').onclick=()=>{
+  const set=t=>{if(t)$('to').value=t.trim()};
+  if(tg.readTextFromClipboard)tg.readTextFromClipboard(set);
+  else navigator.clipboard.readText().then(set,()=>toast('Вставьте вручную'));
+};
+$('faucet').onclick=async()=>{try{await call('/api/faucet');toast('Бонус получен');load()}catch(e){toast(e.message)}};
+$('send').onclick=()=>{
+  const to=$('to').value.trim(),amt=$('amt').value;
+  if(!to||!(+amt>0))return toast('Укажите адрес и сумму');
+  ask('Отправить '+fmt(amt)+' DIA на '+to.slice(0,12)+'…?',async ok=>{
+    if(!ok)return;
+    $('send').disabled=true;
+    try{await call('/api/send',{to,amount:amt});$('amt').value='';$('to').value='';toast('Отправлено');await load();go('home')}
+    catch(e){toast(e.message)}
+    $('send').disabled=false;
+  });
 };
 $('setr').onclick=async()=>{
-  try{await call('/api/setrate',{ton:$('rt').value,stars:$('rs').value});say('Курс обновлён');load()}
-  catch(e){say(e.message)}
+  try{await call('/api/setrate',{ton:$('rt').value,stars:$('rs').value});toast('Курс обновлён');load()}
+  catch(e){toast(e.message)}
 };
-load();
+load(true);
 </script></body></html>"""
 
 
@@ -413,12 +530,12 @@ def web_api(chain, wallets, path, uid, body):
                 for t in reversed(b["txs"]):
                     inc, out = t["to"] == a, sender_addr(t) == a
                     if inc or out:
-                        hist.append({"in": inc and not out, "amount": t["amount"],
+                        hist.append({"in": inc and not out, "amount": t["amount"], "time": b["time"],
                                      "peer": sender_addr(t) if inc else t["to"]})
-                if len(hist) >= 15:
+                if len(hist) >= 30:
                     break
             return 200, {"address": a, "balance": chain.balance(a), "admin": is_admin,
-                         "rate_ton": SET["rate_ton"], "rate_stars": SET["rate_stars"], "history": hist[:15]}
+                         "rate_ton": SET["rate_ton"], "rate_stars": SET["rate_stars"], "history": hist[:30]}
         if path == "/api/faucet":
             if time.time() - w.get("last_faucet", 0) < FAUCET_COOLDOWN:
                 return 400, {"error": "Faucet доступен раз в сутки"}
