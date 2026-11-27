@@ -5,7 +5,7 @@ Dia Coin (DIA) - своя криптовалюта на Python + Telegram-бот
 Запуск бота:  BOT_TOKEN=123:ABC python novacoin.py bot
 Локальный тест: python novacoin.py demo
 """
-import hashlib, json, os, sys, time, threading, urllib.request, urllib.parse
+import hashlib, hmac, json, os, sys, time, threading, urllib.request, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ecdsa import SigningKey, VerifyingKey, SECP256k1, BadSignatureError
 
@@ -19,6 +19,8 @@ FAUCET_COOLDOWN = 24 * 3600
 CHAIN_FILE, WALLETS_FILE = "chain.json", "wallets.json"
 SETTINGS_FILE = "settings.json"
 ADMIN_IDS = {x for x in os.environ.get("ADMIN_ID", "8869664157").split(",") if x}  # ваш Telegram ID
+LOCK = threading.Lock()
+APP_URL = (os.environ.get("WEBAPP_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
 TOKEN = os.environ.get("BOT_TOKEN", "9100294369:AAEUDnQnxgG07OWuo7ite6D63KiR-VkHPgE")
 
 
@@ -165,7 +167,8 @@ HELP = (f"{NAME} ({TICKER})\n\n"
         "/send АДРЕС СУММА - перевод\n"
         "/faucet - бесплатные монеты (раз в сутки)\n"
         "/rate [кол-во] - курс в TON и Stars\n"
-        "/chain - статус сети")
+        "/chain - статус сети\n"
+        "/app - открыть мини-приложение")
 
 
 ADMIN_HELP = ("Админ-панель:\n"
@@ -287,8 +290,173 @@ def handle(chain, wallets, uid, text):
     return HELP
 
 
+# ---------- ВЕБАПП ----------
+APP_HTML = r"""<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Dia Coin</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:var(--tg-theme-bg-color,#0b1230);--tx:var(--tg-theme-text-color,#fff);--hint:var(--tg-theme-hint-color,#8a94b8);--card:var(--tg-theme-secondary-bg-color,#141d45);--btn:var(--tg-theme-button-color,#2f9bff);--btx:var(--tg-theme-button-text-color,#fff)}
+*{box-sizing:border-box}
+body{margin:0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));background:var(--bg);color:var(--tx);font:16px/1.4 -apple-system,system-ui,sans-serif}
+.card{background:var(--card);border-radius:16px;padding:16px;margin-bottom:12px}
+h1{font-size:20px;margin:0 0 14px;display:flex;align-items:center;gap:8px}
+h2{font-size:14px;margin:0 0 10px;color:var(--hint);font-weight:600}
+.bal{font-size:34px;font-weight:700}
+.hint{color:var(--hint);font-size:14px}
+.addr{word-break:break-all;font-size:13px;color:var(--hint);margin:8px 0 12px}
+input{width:100%;padding:12px;border-radius:10px;border:1px solid rgba(128,128,128,.3);background:var(--bg);color:var(--tx);font-size:16px;margin-bottom:8px}
+button{width:100%;padding:13px;border:0;border-radius:10px;background:var(--btn);color:var(--btx);font-size:16px;font-weight:600}
+button.sec{background:transparent;color:var(--btn);border:1px solid var(--btn)}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid rgba(128,128,128,.15)}
+.row:last-child{border:0}
+.in{color:#3ecf6e}.out{color:#ff6b6b}
+</style></head><body>
+<h1><svg width="28" height="28" viewBox="0 0 28 28"><polygon points="3,10 8,4 20,4 25,10 14,25" fill="#4fc4ff"/><polygon points="3,10 25,10 14,25" fill="#2f7bff"/></svg>Dia Coin</h1>
+<div id="err" class="card" hidden>Откройте приложение через бота в Telegram.</div>
+<div id="main" hidden>
+<div class="card"><h2>Баланс</h2><div class="bal" id="bal">0</div><div class="hint" id="worth"></div>
+<div class="addr" id="addr"></div><button class="sec" id="copy">Скопировать адрес</button></div>
+<div class="card"><h2>Бесплатные монеты</h2><button id="faucet">Получить (раз в сутки)</button></div>
+<div class="card"><h2>Курс и конвертер</h2><div class="hint" id="rate"></div>
+<input id="cv" type="number" inputmode="decimal" placeholder="Сколько DIA?"><div id="cvout" class="hint"></div></div>
+<div class="card"><h2>Перевод</h2><input id="to" placeholder="Адрес получателя"><input id="amt" type="number" inputmode="decimal" placeholder="Сумма"><button id="send">Отправить</button></div>
+<div class="card"><h2>История</h2><div id="hist"></div></div>
+<div class="card" id="adm" hidden><h2>Админ</h2><div id="st" class="hint"></div><br>
+<input id="rt" type="number" step="any" placeholder="Курс: TON за 1 DIA"><input id="rs" type="number" step="any" placeholder="Курс: Stars за 1 DIA"><button id="setr">Сохранить курс</button></div>
+</div>
+<script>
+const tg=window.Telegram.WebApp;tg.ready();tg.expand();
+const $=id=>document.getElementById(id);
+const fmt=n=>(+n).toLocaleString('ru',{maximumFractionDigits:4});
+let me;
+async function call(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Init-Data':tg.initData},body:JSON.stringify(body||{})});
+  const j=await r.json();
+  if(!r.ok)throw new Error(j.error||'Ошибка');
+  return j;
+}
+function say(t){tg.showAlert?tg.showAlert(t):alert(t)}
+function conv(){
+  const n=+$('cv').value||0;
+  $('cvout').textContent=n?fmt(n*me.rate_ton)+' TON  /  '+fmt(n*me.rate_stars)+' Stars':'';
+}
+async function load(){
+  try{me=await call('/api/me')}catch(e){$('err').hidden=false;return}
+  $('main').hidden=false;
+  $('bal').textContent=fmt(me.balance)+' DIA';
+  $('worth').textContent='≈ '+fmt(me.balance*me.rate_ton)+' TON  /  '+fmt(me.balance*me.rate_stars)+' Stars';
+  $('addr').textContent=me.address;
+  $('rate').textContent='1 DIA = '+fmt(me.rate_ton)+' TON = '+fmt(me.rate_stars)+' Stars';
+  conv();
+  const h=$('hist');h.textContent='';
+  if(!me.history.length)h.textContent='Пока пусто';
+  me.history.forEach(t=>{
+    const r=document.createElement('div');r.className='row';
+    const a=document.createElement('span');a.className='hint';
+    a.textContent=(t.peer==='COINBASE'?'награда':t.peer.slice(0,10)+'…');
+    const b=document.createElement('b');b.className=t.in?'in':'out';
+    b.textContent=(t.in?'+':'−')+fmt(t.amount);
+    r.append(a,b);h.append(r);
+  });
+  if(me.admin){
+    $('adm').hidden=false;
+    const s=await call('/api/stats');
+    $('st').textContent='Пользователей: '+s.users+', блоков: '+s.blocks+', выпущено: '+fmt(s.supply)+' DIA';
+  }
+}
+$('copy').onclick=()=>{navigator.clipboard.writeText(me.address);say('Адрес скопирован')};
+$('cv').oninput=conv;
+$('faucet').onclick=async()=>{try{await call('/api/faucet');say('Монеты получены');load()}catch(e){say(e.message)}};
+$('send').onclick=async()=>{
+  try{await call('/api/send',{to:$('to').value.trim(),amount:$('amt').value});$('amt').value='';say('Отправлено');load()}
+  catch(e){say(e.message)}
+};
+$('setr').onclick=async()=>{
+  try{await call('/api/setrate',{ton:$('rt').value,stars:$('rs').value});say('Курс обновлён');load()}
+  catch(e){say(e.message)}
+};
+load();
+</script></body></html>"""
+
+
+def check_init(init):
+    # проверка подписи Telegram, возвращает id пользователя или None
+    try:
+        d = dict(urllib.parse.parse_qsl(init, keep_blank_values=True))
+        h = d.pop("hash")
+        data = "\n".join(f"{k}={d[k]}" for k in sorted(d))
+        key = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
+        if not hmac.compare_digest(hmac.new(key, data.encode(), hashlib.sha256).hexdigest(), h):
+            return None
+        if time.time() - int(d["auth_date"]) > 86400:
+            return None
+        return str(json.loads(d["user"])["id"])
+    except Exception:
+        return None
+
+
+def web_api(chain, wallets, path, uid, body):
+    if uid in SET["banned"]:
+        return 403, {"error": "Доступ заблокирован"}
+    w = wallets.get(uid)
+    if not w:
+        w = wallets[uid] = new_wallet()
+        w["last_faucet"] = 0
+        save_wallets(wallets)
+    a = w["address"]
+    is_admin = uid in ADMIN_IDS
+    try:
+        if path == "/api/me":
+            hist = []
+            for b in reversed(chain.blocks):
+                for t in reversed(b["txs"]):
+                    inc, out = t["to"] == a, sender_addr(t) == a
+                    if inc or out:
+                        hist.append({"in": inc and not out, "amount": t["amount"],
+                                     "peer": sender_addr(t) if inc else t["to"]})
+                if len(hist) >= 15:
+                    break
+            return 200, {"address": a, "balance": chain.balance(a), "admin": is_admin,
+                         "rate_ton": SET["rate_ton"], "rate_stars": SET["rate_stars"], "history": hist[:15]}
+        if path == "/api/faucet":
+            if time.time() - w.get("last_faucet", 0) < FAUCET_COOLDOWN:
+                return 400, {"error": "Faucet доступен раз в сутки"}
+            w["last_faucet"] = time.time()
+            save_wallets(wallets)
+            chain.mine(a)
+            return 200, {"ok": True}
+        if path == "/api/send":
+            to = str(body.get("to", ""))
+            ok_addr = len(to) == len(TICKER) + 32 and to.startswith(TICKER) and all(c in "0123456789abcdef" for c in to[len(TICKER):])
+            if not ok_addr:
+                return 400, {"error": "Неверный адрес"}
+            ok, msg = chain.add_tx(sign_tx(w, to, float(body.get("amount", 0))))
+            if not ok:
+                return 400, {"error": msg}
+            miner = wallets.get("miner") or wallets.setdefault("miner", new_wallet())
+            save_wallets(wallets)
+            chain.mine(miner["address"])
+            return 200, {"ok": True}
+        if path in ("/api/stats", "/api/setrate") and not is_admin:
+            return 403, {"error": "Нет доступа"}
+        if path == "/api/stats":
+            supply = sum(t["amount"] for b in chain.blocks for t in b["txs"] if t["from"] == "COINBASE")
+            return 200, {"users": len([k for k in wallets if k != "miner"]), "blocks": len(chain.blocks), "supply": supply}
+        if path == "/api/setrate":
+            ton, stars = float(body["ton"]), float(body["stars"])
+            if ton <= 0 or stars <= 0:
+                return 400, {"error": "Курс должен быть больше нуля"}
+            SET["rate_ton"], SET["rate_stars"] = ton, stars
+            save_settings()
+            return 200, {"ok": True}
+    except (ValueError, KeyError):
+        return 400, {"error": "Неверные данные"}
+    return 404, {"error": "Не найдено"}
+
+
 # ---------- МИНИ-СЕРВЕР (для Render и проверки работоспособности) ----------
-def start_server(chain):
+def start_server(chain, wallets):
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body, ctype):
             data = body.encode()
@@ -301,6 +469,8 @@ def start_server(chain):
         def do_GET(self):
             if self.path == "/health":
                 return self._send(200, "ok", "text/plain")
+            if self.path.split("?")[0] == "/app":
+                return self._send(200, APP_HTML, "text/html")
             if self.path == "/api/chain":
                 return self._send(200, json.dumps({"name": NAME, "ticker": TICKER,
                                                    "blocks": len(chain.blocks),
@@ -309,6 +479,18 @@ def start_server(chain):
                     f"<p>1 {TICKER} = {SET['rate_ton']} TON = {SET['rate_stars']} Stars</p>"
                     f"<p>Цепочка валидна: {chain.is_valid()}</p>")
             self._send(200, html, "text/html")
+
+        def do_POST(self):
+            uid = check_init(self.headers.get("X-Init-Data", ""))
+            if not uid:
+                return self._send(401, json.dumps({"error": "Нет авторизации"}), "application/json")
+            try:
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            except ValueError:
+                body = {}
+            with LOCK:
+                code, res = web_api(chain, wallets, self.path, uid, body)
+            self._send(code, json.dumps(res), "application/json")
 
         def log_message(self, *a):
             pass
@@ -322,7 +504,13 @@ def start_server(chain):
 def run_bot():
     token = TOKEN
     chain, wallets, offset = Chain(), load_wallets(), 0
-    start_server(chain)
+    start_server(chain, wallets)
+    if APP_URL:
+        try:
+            api(token, "setChatMenuButton", menu_button=json.dumps(
+                {"type": "web_app", "text": "Кошелёк", "web_app": {"url": APP_URL + "/app"}}))
+        except Exception as e:
+            print("menu:", e)
     print("Бот запущен")
     while True:
         try:
@@ -331,7 +519,12 @@ def run_bot():
                 offset = u["update_id"] + 1
                 m = u.get("message") or {}
                 if m.get("text", "").startswith("/"):
-                    reply = handle(chain, wallets, str(m["from"]["id"]), m["text"])
+                    if m["text"].startswith("/app") and APP_URL:
+                        kb = json.dumps({"inline_keyboard": [[{"text": "Открыть кошелёк", "web_app": {"url": APP_URL + "/app"}}]]})
+                        api(token, "sendMessage", chat_id=m["chat"]["id"], text=NAME, reply_markup=kb)
+                        continue
+                    with LOCK:
+                        reply = handle(chain, wallets, str(m["from"]["id"]), m["text"])
                     api(token, "sendMessage", chat_id=m["chat"]["id"], text=reply)
         except Exception as e:
             print("Ошибка:", e)
